@@ -23,7 +23,7 @@ export interface Traced<T> {
   ms: number
 }
 
-const CLOUD_MODEL = 'gemini-3.8-flash'
+const CLOUD_MODEL = (import.meta.env.VITE_GEMINI_MODEL as string | undefined) || 'gemini-flash-latest'
 const KEY_STORAGE = 'agentos.geminiKey'
 
 export function getApiKey(): string {
