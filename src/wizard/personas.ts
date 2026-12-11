@@ -1,0 +1,68 @@
+import type { InterviewAnswers } from '../schema/uxp'
+import { emptyAnswers } from '../schema/uxp'
+
+/** Three contrasting people. Used to verify the Phase 0 exit criterion quickly. */
+export const personas: { label: string; blurb: string; answers: InterviewAnswers }[] = [
+  {
+    label: 'Maya — focused writer',
+    blurb: 'Easily distracted, wants one thing at a time, talks to her devices.',
+    answers: {
+      ...emptyAnswers,
+      nameAndPurpose: 'Maya. Mostly writing and research; I get distracted easily and want the machine to stay out of my way.',
+      purposeChips: ['work', 'creative'],
+      workStyleChips: ['one thing at a time', 'I talk to my devices'],
+      workStyleText: 'I like calm. Batch everything. Keep it simple.',
+      textScale: 1.1,
+      mode: 'light',
+      notifications: 'quiet',
+      agentName: 'Wren',
+      tone: 'warm',
+      confirmLevel: 'medium',
+      privacy: 'balanced',
+      apps: 'Docs, Notion, Kindle, Spotify',
+      anythingElse: 'Mornings are for drafting. Please never interrupt before 11.',
+    },
+  },
+  {
+    label: 'Dev — power user',
+    blurb: 'Keyboard everything, many windows, dense dashboards, terse agent.',
+    answers: {
+      ...emptyAnswers,
+      nameAndPurpose: 'Dev. Software and ops. I live in a terminal and a browser with 40 tabs.',
+      purposeChips: ['work'],
+      workStyleChips: ['many windows', 'keyboard shortcuts'],
+      workStyleText: 'Dense. Keyboard shortcuts for everything. Do not ask me twice.',
+      textScale: 0.95,
+      mode: 'dark',
+      notifications: 'immediate',
+      agentName: 'Ops',
+      tone: 'concise',
+      confirmLevel: 'low',
+      privacy: 'cloud-ok',
+      apps: 'Terminal, VS Code, GitHub, Slack, Linear, Grafana',
+      anythingElse: 'Vim keys where possible.',
+    },
+  },
+  {
+    label: 'Rosa — low vision, 74',
+    blurb: 'Needs large text and high contrast; wants the agent to narrate and confirm.',
+    answers: {
+      ...emptyAnswers,
+      nameAndPurpose: 'Rosa. Video calls with my grandchildren, email, photos, and the news.',
+      purposeChips: ['family', 'browsing'],
+      workStyleChips: ['I talk to my devices', 'touch'],
+      workStyleText: 'My eyesight is not what it was. Big buttons please, and tell me what you are doing.',
+      textScale: 1.6,
+      mode: 'light',
+      highContrast: true,
+      reducedMotion: true,
+      notifications: 'batched',
+      agentName: 'Pilar',
+      tone: 'warm',
+      confirmLevel: 'high',
+      privacy: 'local-first',
+      apps: 'Meet, Gmail, Photos, BBC News',
+      anythingElse: 'Read things aloud when I ask.',
+    },
+  },
+]
