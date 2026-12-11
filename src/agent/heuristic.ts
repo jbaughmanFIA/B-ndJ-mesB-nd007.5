@@ -1,5 +1,6 @@
 import type { InterviewAnswers, UXP, ArchetypeWeights } from '../schema/uxp'
 import type { UISchema, Widget, DeltaResult } from '../schema/ui'
+import type { Plan } from '../tools/types'
 
 /**
  * Deterministic provider. Runs with no model at all.
@@ -253,4 +254,54 @@ export function applyDeltaHeuristic(ui: UISchema, instruction: string): DeltaRes
     explanation: changes.length ? `${ui.agent.confirmLevel === 'high' ? 'Proposed:' : 'Done —'} ${changes.join('; ')}.` : "I didn't recognize that (offline mode). Try: calmer, denser, dark, bigger, add a timer, remove feed.",
     uxpUpdates: changes,
   }
+}
+
+/** Regex intent parser. Mirrors the PLAN_SYSTEM rules so offline behaviour matches the model's. */
+export function planHeuristic(ui: UISchema, text: string): Plan {
+  const t = text.trim()
+  const l = t.toLowerCase()
+  const name = ui.agent.name
+  const say = (concise: string, warm: string) => (ui.agent.tone === 'concise' || ui.agent.tone === 'formal' ? concise : warm)
+
+  let m: RegExpMatchArray | null
+  if ((m = l.match(/^(?:open|launch|go to|start)\s+(?!a |the )(.+?)(?:\s+and\s+(.+))?$/)) && !/(timer|focus|pomodoro)/.test(m[1])) {
+    return { action: 'open_app', args: { name: m[1].trim() }, reply: say(`Opening ${m[1]}.`, `Sure — opening ${m[1]}.`) }
+  }
+  if ((m = l.match(/(?:remind me|tell me|ping me|let me know)\s*(?:to|that|about)?\s*(.+?)\s*(?:in\s+(\d+)\s*(min|minute|minutes|sec|second|seconds|hour|hours|h|m|s)\b)?$/))) {
+    const n = m[2] ? +m[2] : 0
+    const unit = m[3] ?? ''
+    const secs = /^h/.test(unit) ? n * 3600 : /^m/.test(unit) ? n * 60 : n
+    const body = m[1].replace(/\s+in\s+\d+\s*\w+$/, '').trim()
+    return { action: 'notify', args: { title: 'Reminder', body: body || t, inSeconds: secs }, reply: say('Reminder set.', `Got it — I'll remind you.`) }
+  }
+  if ((m = l.match(/(?:focus|pomodoro|timer)(?:.*?(\d+)\s*min)?/)) && /(start|begin|focus block|pomodoro|set a timer|timer for)/.test(l)) {
+    const minutes = m[1] ? +m[1] : 25
+    return { action: 'start_focus', args: { minutes }, reply: say(`${minutes} minutes. Go.`, `Starting ${minutes} minutes of focus. I'll keep things quiet.`) }
+  }
+  if ((m = l.match(/^(?:remember|note|keep in mind)(?:\s+that)?\s+(.+)$/)) || (m = l.match(/^(i (?:prefer|like|hate|never|always|usually)\s+.+)$/))) {
+    return { action: 'remember', args: { fact: m[1].trim() }, reply: say('Noted.', `I'll remember that.`) }
+  }
+  if (/(pick|choose|select|upload)\s+(a\s+)?file/.test(l)) {
+    return { action: 'pick_file', args: {}, reply: say('Choose a file.', 'Pick a file and I will take a look.') }
+  }
+  if ((m = l.match(/(?:email|e-mail|mail)\s+(\S+@\S+|[a-z]+)(?:\s+(?:about|saying|that)\s+(.+))?/))) {
+    return { action: 'send_email', args: { to: m[1], title: m[2]?.slice(0, 60) ?? '', body: m[2] ?? '' }, reply: say(`Draft to ${m[1]}.`, `I'll draft that to ${m[1]} — check it before it goes.`) }
+  }
+  if (/(factory reset|wipe|erase everything|powerwash|delete all my data)/.test(l)) {
+    return { action: 'factory_reset', args: {}, reply: say(`I can't do that. Use system settings yourself.`, `That's one I'm not allowed to do for you — it has to be you, in system settings.`) }
+  }
+  if (/(calm|dense|dark|light|bigger|smaller|larger|contrast|remove|add (a |the )?(timer|note|feed|clock|launcher)|color|colour|red|blue|green|purple|orange|pink|teal|layout|theme|widget|compact|minimal|busier)/.test(l)) {
+    return { action: 'adjust_shell', args: { instruction: t }, reply: '' }
+  }
+  if (/^(hi|hello|hey|thanks|thank you|who are you|what can you do|help)\b/.test(l)) {
+    return {
+      action: 'reply',
+      args: {},
+      reply: say(
+        `${name}. I can adjust this shell, open apps, set reminders, start focus blocks, remember preferences, and draft email.`,
+        `Hi! I'm ${name}. I can reshape this shell, open your apps, set reminders, run focus blocks, remember what you like, and draft email. What would help?`,
+      ),
+    }
+  }
+  return { action: 'reply', args: {}, reply: say(`Offline mode — I didn't catch that. Try "open Gmail", "remind me in 10 minutes", or "make it calmer".`, `I'm in offline mode and didn't quite get that. Try "open Gmail", "remind me in 10 minutes", or "make it calmer".`) }
 }

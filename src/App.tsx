@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { InterviewAnswers, UXP } from './schema/uxp'
 import type { UISchema } from './schema/ui'
 import { Router, detectProviders, getApiKey, setApiKey, type ProviderStatus, type ProviderId } from './agent/provider'
@@ -6,6 +6,9 @@ import { loadState, saveState, clearState, type PersistedState, type AuditEntry 
 import { Wizard } from './wizard/Wizard'
 import { Shell } from './shell/Shell'
 import { AgentPanel, type ChatMessage } from './shell/AgentPanel'
+import { executePlan, runTool } from './agent/runtime'
+import type { ToolContext, ToolResult } from './tools/types'
+import { Toasts } from './shell/Toasts'
 
 type Phase = { kind: 'boot' } | { kind: 'wizard' } | { kind: 'generating'; log: string[] } | { kind: 'shell' }
 
@@ -32,6 +35,9 @@ export default function App() {
   const [history, setHistory] = useState<UISchema[]>([])
   const [showSettings, setShowSettings] = useState(false)
   const [showInspect, setShowInspect] = useState(false)
+  // Tools and confirmations run across awaits; read the latest committed state, not a stale closure.
+  const stateRef = useRef<PersistedState | null>(null)
+  stateRef.current = state
 
   useEffect(() => {
     detectProviders().then((s) => {
@@ -79,25 +85,55 @@ export default function App() {
     setPhase({ kind: 'shell' })
   }
 
+  function toolContext(s: PersistedState, router: Router): ToolContext {
+    return {
+      uxp: s.uxp,
+      ui: s.ui,
+      applyDelta: async (instruction) => (await router.applyDelta(s.uxp, s.ui, instruction)).value,
+      remember: (fact) => commit({ ...stateRef.current!, memories: [...new Set([...stateRef.current!.memories, fact])] }),
+    }
+  }
+
+  /** Apply a finished tool result to state + chat. UI changes from adjust_shell still honor confirmLevel=high. */
+  function applyResult(s: PersistedState, tool: string, result: ToolResult, text: string, provider?: ProviderId, ms?: number) {
+    const cur = stateRef.current ?? s
+    const uiChanged = !!result.ui && JSON.stringify(result.ui) !== JSON.stringify(cur.ui)
+    if (uiChanged && tool === 'adjust_shell' && cur.ui.agent.confirmLevel === 'high') {
+      setMessages((m) => [...m, { role: 'agent', text, pending: { kind: 'ui', ui: result.ui!, explanation: text } }])
+      commit(audit(cur, { kind: 'delta', provider, ms, summary: `Proposed: ${text}` }))
+      return
+    }
+    if (uiChanged) setHistory((h) => [...h, cur.ui])
+    let next: PersistedState = { ...cur, ui: result.ui ?? cur.ui, memories: [...new Set([...cur.memories, ...(result.uxpUpdates ?? [])])] }
+    next = audit(next, { kind: 'tool', provider, ms, summary: `${tool}: ${result.summary}` })
+    commit(next)
+    setMessages((m) => [...m, { role: 'agent', text, link: result.link }])
+  }
+
   async function send(text: string) {
     if (!state || busy) return
     setMessages((m) => [...m, { role: 'user', text }])
     setBusy(true)
     try {
       const router = new Router(status)
-      const r = await router.applyDelta(state.uxp, state.ui, text)
-      const { ui, explanation, uxpUpdates } = r.value
-      const changed = JSON.stringify(ui) !== JSON.stringify(state.ui)
-      const needsConfirm = changed && state.ui.agent.confirmLevel === 'high'
-      if (needsConfirm) {
-        setMessages((m) => [...m, { role: 'agent', text: explanation, pending: { ui, explanation } }])
-        commit(audit(state, { kind: 'delta', provider: r.provider, ms: r.ms, summary: `Proposed: ${explanation}` }))
-      } else {
-        if (changed) setHistory((h) => [...h, state.ui])
-        let s = { ...state, ui, memories: [...new Set([...state.memories, ...uxpUpdates])] }
-        s = audit(s, { kind: 'delta', provider: r.provider, ms: r.ms, summary: explanation })
-        commit(s)
-        setMessages((m) => [...m, { role: 'agent', text: explanation }])
+      const planned = await router.plan(state.uxp, state.ui, text, state.memories)
+      const outcome = await executePlan(planned.value, toolContext(state, router), state.ui.agent.confirmLevel)
+      switch (outcome.kind) {
+        case 'reply':
+          commit(audit(state, { kind: 'reply', provider: planned.provider, ms: planned.ms, summary: 'Replied' }))
+          setMessages((m) => [...m, { role: 'agent', text: outcome.text }])
+          break
+        case 'blocked':
+          commit(audit(state, { kind: 'blocked', provider: planned.provider, ms: planned.ms, summary: `Blocked by policy: ${outcome.tool} (tier 3)` }))
+          setMessages((m) => [...m, { role: 'agent', text: outcome.text, badge: 'blocked' }])
+          break
+        case 'confirm':
+          commit(audit(state, { kind: 'tool', provider: planned.provider, ms: planned.ms, summary: `Asked before ${outcome.tool}` }))
+          setMessages((m) => [...m, { role: 'agent', text: outcome.text, pending: { kind: 'tool', tool: outcome.tool, args: outcome.args } }])
+          break
+        case 'done':
+          applyResult(state, outcome.tool, outcome.result, outcome.text, planned.provider, planned.ms)
+          break
       }
     } catch (e) {
       setMessages((m) => [...m, { role: 'agent', text: `Something went wrong: ${(e as Error).message}` }])
@@ -106,19 +142,33 @@ export default function App() {
     }
   }
 
-  function confirm(accept: boolean) {
-    if (!state) return
+  async function confirm(accept: boolean) {
+    const s = stateRef.current
+    if (!s) return
     const idx = messages.findIndex((m) => m.pending)
     if (idx < 0) return
     const pending = messages[idx].pending!
     const nextMsgs = messages.map((m, i) => (i === idx ? { ...m, pending: undefined } : m))
-    if (accept) {
-      setHistory((h) => [...h, state.ui])
-      commit(audit({ ...state, ui: pending.ui }, { kind: 'confirm', summary: `Confirmed: ${pending.explanation}` }))
-      setMessages([...nextMsgs, { role: 'agent', text: 'Done.' }])
-    } else {
-      commit(audit(state, { kind: 'confirm', summary: 'Declined a proposed change' }))
-      setMessages([...nextMsgs, { role: 'agent', text: 'Okay, left it as it was.' }])
+    setMessages(nextMsgs)
+    if (!accept) {
+      commit(audit(s, { kind: 'confirm', summary: 'Declined a proposed action' }))
+      setMessages((m) => [...m, { role: 'agent', text: 'Okay, left it as it was.' }])
+      return
+    }
+    if (pending.kind === 'ui') {
+      setHistory((h) => [...h, s.ui])
+      commit(audit({ ...s, ui: pending.ui }, { kind: 'confirm', summary: `Confirmed: ${pending.explanation}` }))
+      setMessages((m) => [...m, { role: 'agent', text: 'Done.' }])
+      return
+    }
+    setBusy(true)
+    try {
+      const router = new Router(status)
+      const result = await runTool(pending.tool, pending.args, toolContext(s, router))
+      commit(audit(stateRef.current!, { kind: 'confirm', summary: `Confirmed ${pending.tool}` }))
+      applyResult(stateRef.current!, pending.tool, result, result.summary)
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -199,6 +249,7 @@ export default function App() {
       </Shell>
       {settings}
       {showInspect && <Inspect state={state} onClose={() => setShowInspect(false)} />}
+      <Toasts />
     </>
   )
 }

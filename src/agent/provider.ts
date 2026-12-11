@@ -2,7 +2,9 @@ import { GoogleGenAI } from '@google/genai'
 import { z } from 'zod'
 import { UXP, type InterviewAnswers } from '../schema/uxp'
 import { UISchema, DeltaResult, toJsonSchema } from '../schema/ui'
-import { answersToUXP, uxpToUI, applyDeltaHeuristic } from './heuristic'
+import { answersToUXP, uxpToUI, applyDeltaHeuristic, planHeuristic } from './heuristic'
+import { Plan } from '../tools/types'
+import { toolCatalog } from '../tools/browser'
 
 export type ProviderId = 'gemini-cloud' | 'gemini-nano' | 'heuristic'
 
@@ -15,6 +17,7 @@ export interface AgentProvider {
   generateUXP(answers: InterviewAnswers): Promise<UXP>
   generateUI(uxp: UXP): Promise<UISchema>
   applyDelta(uxp: UXP, ui: UISchema, instruction: string): Promise<DeltaResult>
+  plan(uxp: UXP, ui: UISchema, text: string, memories: string[]): Promise<Plan>
 }
 
 export interface Traced<T> {
@@ -58,6 +61,24 @@ Return the full updated UI schema (not a patch), a short explanation in your con
 Make the smallest change that satisfies the request. Keep ids stable for widgets that remain. Never output code.
 If agent.confirmLevel is 'high', phrase the explanation as a proposal awaiting the user's approval, not as something already done.`
 
+const PLAN_SYSTEM = `You are the resident agent of a personal operating system. Decide what to do about the user's message.
+Pick exactly one action from the tool catalog, or 'reply' if no tool is needed (questions, chit-chat, things you cannot do).
+Tool catalog:
+${toolCatalog()}
+
+Rules:
+- Requests about look, layout, density, theme, text size, or widgets → adjust_shell with the instruction.
+- "Open X", "launch X", "go to X" → open_app.
+- "Remind me…", "in N minutes…", "tell me when…" → notify with inSeconds.
+- "Focus", "pomodoro", "timer for N minutes" → start_focus.
+- "Remember that…", "I prefer…", "never…" (durable preferences) → remember.
+- Tier 3 tools are blocked by policy; if asked, choose that action anyway and let policy explain, with a reply that says you cannot do it.
+- 'reply' must be short and in the agent's configured tone. Never claim to have done something you did not choose a tool for.`
+
+function planPrompt(uxp: UXP, ui: UISchema, text: string, memories: string[]) {
+  return `Agent: ${JSON.stringify(ui.agent)}\nUser: ${uxp.userName}; goals ${uxp.primaryGoals.join(', ')}; favorite apps ${uxp.favoriteApps.join(', ') || 'none'}; notes: ${uxp.notes || 'none'}\nMemories: ${memories.join(' | ') || 'none'}\nCurrent widgets: ${ui.widgets.map((w) => w.type).join(', ')}\n\nUser message: "${text}"`
+}
+
 function uxpPrompt(a: InterviewAnswers) {
   return `Interview answers (JSON):\n${JSON.stringify(a, null, 2)}`
 }
@@ -97,6 +118,9 @@ export class GeminiCloudProvider implements AgentProvider {
   }
   applyDelta(uxp: UXP, ui: UISchema, instruction: string) {
     return this.structured(DELTA_SYSTEM, deltaPrompt(uxp, ui, instruction), DeltaResult)
+  }
+  plan(uxp: UXP, ui: UISchema, text: string, memories: string[]) {
+    return this.structured(PLAN_SYSTEM, planPrompt(uxp, ui, text, memories), Plan)
   }
 }
 
@@ -155,6 +179,9 @@ export class GeminiNanoProvider implements AgentProvider {
   applyDelta(uxp: UXP, ui: UISchema, instruction: string) {
     return this.structured(DELTA_SYSTEM, deltaPrompt(uxp, ui, instruction), DeltaResult)
   }
+  plan(uxp: UXP, ui: UISchema, text: string, memories: string[]) {
+    return this.structured(PLAN_SYSTEM, planPrompt(uxp, ui, text, memories), Plan)
+  }
 }
 
 // ---------- Heuristic ----------
@@ -168,6 +195,9 @@ export class HeuristicProvider implements AgentProvider {
   }
   async applyDelta(_uxp: UXP, ui: UISchema, instruction: string) {
     return applyDeltaHeuristic(ui, instruction)
+  }
+  async plan(_uxp: UXP, ui: UISchema, text: string) {
+    return planHeuristic(ui, text)
   }
 }
 
@@ -220,6 +250,9 @@ export class Router {
   }
   applyDelta(uxp: UXP, ui: UISchema, instruction: string, onError?: (id: ProviderId, e: unknown) => void) {
     return this.run(this.order('delta', uxp.privacy), (p) => p.applyDelta(uxp, ui, instruction), onError)
+  }
+  plan(uxp: UXP, ui: UISchema, text: string, memories: string[], onError?: (id: ProviderId, e: unknown) => void) {
+    return this.run(this.order('delta', uxp.privacy), (p) => p.plan(uxp, ui, text, memories), onError)
   }
 }
 

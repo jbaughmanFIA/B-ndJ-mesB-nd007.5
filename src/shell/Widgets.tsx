@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { Widget } from '../schema/ui'
+import { FOCUS_EVENT } from '../tools/browser'
 
 function initials(s: string) {
   return s
@@ -103,6 +104,14 @@ function Clock({ w, userName }: { w: Extract<Widget, { type: 'clock' }>; userNam
 function FocusTimer({ minutes }: { minutes: number }) {
   const [left, setLeft] = useState(minutes * 60)
   const [running, setRunning] = useState(false)
+  useEffect(() => {
+    const on = (e: Event) => {
+      setLeft(((e as CustomEvent<{ minutes: number }>).detail.minutes ?? minutes) * 60)
+      setRunning(true)
+    }
+    window.addEventListener(FOCUS_EVENT, on)
+    return () => window.removeEventListener(FOCUS_EVENT, on)
+  }, [minutes])
   useEffect(() => {
     if (!running) return
     const t = setInterval(() => setLeft((s) => (s > 0 ? s - 1 : 0)), 1000)

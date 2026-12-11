@@ -799,3 +799,43 @@ textarea {
   font-size: 0.8rem;
   margin: 0 0 12px;
 }
+
+/* ---------- Tool feedback ---------- */
+.badge {
+  display: inline-block;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: hsl(0 70% 45%);
+  border: 1px solid hsl(0 70% 45%);
+  border-radius: 999px;
+  padding: 0 8px;
+  margin-bottom: 6px;
+}
+.msg-link {
+  display: inline-block;
+  margin-top: 6px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.toasts {
+  position: fixed;
+  top: var(--gap);
+  right: var(--gap);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 20;
+}
+.toast {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-left-width: 6px;
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  min-width: 240px;
+}

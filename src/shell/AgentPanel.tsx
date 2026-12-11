@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import type { UISchema } from '../schema/ui'
 import type { AuditEntry } from '../agent/store'
+import type { Plan, ToolName } from '../tools/types'
+import { registry } from '../tools/browser'
+
+export type Pending = { kind: 'ui'; ui: UISchema; explanation: string } | { kind: 'tool'; tool: Exclude<ToolName, 'reply'>; args: Plan['args'] }
 
 export interface ChatMessage {
   role: 'user' | 'agent'
   text: string
-  pending?: { ui: UISchema; explanation: string }
+  pending?: Pending
+  link?: { href: string; label: string }
+  badge?: 'blocked'
 }
 
 interface Props {
@@ -60,10 +66,16 @@ export function AgentPanel({ ui, messages, busy, audit, memories, canUndo, onSen
           <div className="messages" role="log" aria-live="polite">
             {messages.map((m, i) => (
               <div key={i} className={`msg ${m.role}`}>
+                {m.badge === 'blocked' && <span className="badge">blocked by policy · tier 3</span>}
                 <p>{m.text}</p>
+                {m.link && (
+                  <a className="msg-link" href={m.link.href} target="_blank" rel="noopener noreferrer">
+                    {m.link.label} ↗
+                  </a>
+                )}
                 {m.pending && (
                   <div className="confirm">
-                    <span>Apply this change?</span>
+                    <span>{m.pending.kind === 'tool' ? `${registry[m.pending.tool].name} · tier ${registry[m.pending.tool].tier} — go ahead?` : 'Apply this change?'}</span>
                     <button type="button" className="primary" onClick={() => onConfirm(true)}>
                       Yes
                     </button>
@@ -92,7 +104,7 @@ export function AgentPanel({ ui, messages, busy, audit, memories, canUndo, onSen
             </button>
           </form>
           <div className="quick">
-            {['Make it calmer', 'Make it denser', 'Bigger text', 'Dark mode', 'Add a focus timer'].map((q) => (
+            {['Make it calmer', 'Open Gmail', 'Remind me to stretch in 1 minute', 'Start a 25 minute focus block', 'Remember that I hate popups', 'Factory reset'].map((q) => (
               <button key={q} type="button" onClick={() => onSend(q)} disabled={busy}>
                 {q}
               </button>
