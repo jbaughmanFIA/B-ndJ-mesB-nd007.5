@@ -22,7 +22,7 @@ interface Props {
   memories: string[]
   canUndo: boolean
   onSend: (text: string) => void
-  onConfirm: (accept: boolean) => void
+  onConfirm: (index: number, accept: boolean) => void
   onUndo: () => void
   onReset: () => void
   onStartOver: () => void
@@ -76,10 +76,17 @@ export function AgentPanel({ ui, messages, busy, audit, memories, canUndo, onSen
                 {m.pending && (
                   <div className="confirm">
                     <span>{m.pending.kind === 'tool' ? `${registry[m.pending.tool].name} · tier ${registry[m.pending.tool].tier} — go ahead?` : 'Apply this change?'}</span>
-                    <button type="button" className="primary" onClick={() => onConfirm(true)}>
+                    {m.pending.kind === 'tool' && (
+                      <dl>
+                        {Object.entries(m.pending.args).filter(([, value]) => value !== undefined).map(([key, value]) => (
+                          <div key={key}><dt>{key}</dt><dd>{String(value) || '(empty)'}</dd></div>
+                        ))}
+                      </dl>
+                    )}
+                    <button type="button" className="primary" disabled={busy} onClick={() => onConfirm(i, true)}>
                       Yes
                     </button>
-                    <button type="button" className="ghost" onClick={() => onConfirm(false)}>
+                    <button type="button" className="ghost" disabled={busy} onClick={() => onConfirm(i, false)}>
                       No
                     </button>
                   </div>

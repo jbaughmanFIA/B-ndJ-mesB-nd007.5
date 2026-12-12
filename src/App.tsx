@@ -11,6 +11,11 @@ import type { ToolContext, ToolResult } from './tools/types'
 import { Toasts } from './shell/Toasts'
 
 type Phase = { kind: 'boot' } | { kind: 'wizard' } | { kind: 'generating'; log: string[] } | { kind: 'shell' }
+type Failure = { id: ProviderId; message: string }
+
+function failureText(e: unknown): string {
+  return ((e as Error)?.message || String(e)).slice(0, 300)
+}
 
 function greeting(ui: UISchema, uxp: UXP): string {
   const n = uxp.userName
@@ -38,6 +43,7 @@ export default function App() {
   // Tools and confirmations run across awaits; read the latest committed state, not a stale closure.
   const stateRef = useRef<PersistedState | null>(null)
   stateRef.current = state
+  const confirmingRef = useRef(false)
 
   useEffect(() => {
     detectProviders().then((s) => {
@@ -54,10 +60,14 @@ export default function App() {
   }, [])
 
   const commit = (next: PersistedState) => {
+    stateRef.current = next
     setState(next)
     saveState(next)
   }
   const audit = (s: PersistedState, e: Omit<AuditEntry, 'at'>): PersistedState => ({ ...s, audit: [...s.audit, { at: Date.now(), ...e }].slice(-200) })
+  // Fallbacks are otherwise silent; keep the reason where the user can read it later (Activity tab).
+  const auditFailures = (s: PersistedState, failures: Failure[]): PersistedState =>
+    failures.reduce((acc, f) => audit(acc, { kind: 'fallback', summary: `${f.id} failed, used fallback: ${f.message}` }), s)
 
   async function build(answers: InterviewAnswers) {
     const router = new Router(status)
@@ -66,7 +76,12 @@ export default function App() {
       log.push(l)
       setPhase({ kind: 'generating', log: [...log] })
     }
-    const onErr = (id: ProviderId, e: unknown) => push(`  ${id} failed: ${(e as Error).message?.slice(0, 120)} → falling back`)
+    const failures: Failure[] = []
+    const onErr = (id: ProviderId, e: unknown) => {
+      const message = failureText(e)
+      failures.push({ id, message })
+      push(`  ${id} failed: ${message.slice(0, 120)} → falling back`)
+    }
 
     push('Interpreting your answers into a profile…')
     const uxpT = await router.generateUXP(answers, onErr)
@@ -76,6 +91,7 @@ export default function App() {
     push(`  "${uiT.value.name}" via ${uiT.provider} (${uiT.ms} ms)`)
 
     let s: PersistedState = { uxp: uxpT.value, baselineUI: uiT.value, ui: uiT.value, audit: [], memories: [] }
+    s = auditFailures(s, failures)
     s = audit(s, { kind: 'generate-uxp', provider: uxpT.provider, ms: uxpT.ms, summary: 'Built your profile from the interview' })
     s = audit(s, { kind: 'generate-ui', provider: uiT.provider, ms: uiT.ms, summary: `Composed "${uiT.value.name}"` })
     commit(s)
@@ -85,11 +101,11 @@ export default function App() {
     setPhase({ kind: 'shell' })
   }
 
-  function toolContext(s: PersistedState, router: Router): ToolContext {
+  function toolContext(s: PersistedState, router: Router, onErr?: (id: ProviderId, e: unknown) => void): ToolContext {
     return {
       uxp: s.uxp,
       ui: s.ui,
-      applyDelta: async (instruction) => (await router.applyDelta(s.uxp, s.ui, instruction)).value,
+      applyDelta: async (instruction) => (await router.applyDelta(s.uxp, s.ui, instruction, onErr)).value,
       remember: (fact) => commit({ ...stateRef.current!, memories: [...new Set([...stateRef.current!.memories, fact])] }),
     }
   }
@@ -116,8 +132,12 @@ export default function App() {
     setBusy(true)
     try {
       const router = new Router(status)
-      const planned = await router.plan(state.uxp, state.ui, text, state.memories)
-      const outcome = await executePlan(planned.value, toolContext(state, router), state.ui.agent.confirmLevel)
+      const failures: Failure[] = []
+      const onErr = (id: ProviderId, e: unknown) => {
+        failures.push({ id, message: failureText(e) })
+      }
+      const planned = await router.plan(state.uxp, state.ui, text, state.memories, onErr)
+      const outcome = await executePlan(planned.value, toolContext(state, router, onErr), state.ui.agent.confirmLevel)
       switch (outcome.kind) {
         case 'reply':
           commit(audit(state, { kind: 'reply', provider: planned.provider, ms: planned.ms, summary: 'Replied' }))
@@ -135,6 +155,7 @@ export default function App() {
           applyResult(state, outcome.tool, outcome.result, outcome.text, planned.provider, planned.ms)
           break
       }
+      if (failures.length) commit(auditFailures(stateRef.current!, failures))
     } catch (e) {
       setMessages((m) => [...m, { role: 'agent', text: `Something went wrong: ${(e as Error).message}` }])
     } finally {
@@ -142,23 +163,25 @@ export default function App() {
     }
   }
 
-  async function confirm(accept: boolean) {
+  async function confirm(index: number, accept: boolean) {
     const s = stateRef.current
-    if (!s) return
-    const idx = messages.findIndex((m) => m.pending)
-    if (idx < 0) return
-    const pending = messages[idx].pending!
-    const nextMsgs = messages.map((m, i) => (i === idx ? { ...m, pending: undefined } : m))
+    if (!s || busy || confirmingRef.current) return
+    const pending = messages[index]?.pending
+    if (!pending) return
+    confirmingRef.current = true
+    const nextMsgs = messages.map((m, i) => (i === index ? { ...m, pending: undefined } : m))
     setMessages(nextMsgs)
     if (!accept) {
       commit(audit(s, { kind: 'confirm', summary: 'Declined a proposed action' }))
       setMessages((m) => [...m, { role: 'agent', text: 'Okay, left it as it was.' }])
+      confirmingRef.current = false
       return
     }
     if (pending.kind === 'ui') {
       setHistory((h) => [...h, s.ui])
       commit(audit({ ...s, ui: pending.ui }, { kind: 'confirm', summary: `Confirmed: ${pending.explanation}` }))
       setMessages((m) => [...m, { role: 'agent', text: 'Done.' }])
+      confirmingRef.current = false
       return
     }
     setBusy(true)
@@ -168,6 +191,7 @@ export default function App() {
       commit(audit(stateRef.current!, { kind: 'confirm', summary: `Confirmed ${pending.tool}` }))
       applyResult(stateRef.current!, pending.tool, result, result.summary)
     } finally {
+      confirmingRef.current = false
       setBusy(false)
     }
   }
@@ -265,10 +289,10 @@ function Settings({ status, onClose }: { status: ProviderStatus; onClose: () => 
           {status.nano === 'unsupported' && ' — needs Chrome 138+ with built-in AI; on Chromebook Plus it is on by default.'}
         </p>
         <label className="field">
-          <span>Gemini API key (stored only in this browser)</span>
+          <span>Gemini API key (stored in this browser's local storage)</span>
           <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="AIza…" autoComplete="off" />
         </label>
-        <p className="muted">No key? Everything still works through the deterministic fallback so you can test the loop.</p>
+        <p className="muted">A key in this browser is accessible to scripts on this site and browser extensions. Use only on a trusted device; do not use a production key. No key? The deterministic fallback still works.</p>
         <div className="row end">
           <button
             type="button"

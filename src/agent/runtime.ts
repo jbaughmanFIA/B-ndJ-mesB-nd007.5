@@ -10,6 +10,7 @@ export type Outcome =
 
 export async function runTool(name: Exclude<ToolName, 'reply'>, args: Plan['args'], ctx: ToolContext): Promise<ToolResult> {
   const tool = registry[name]
+  if (tool.tier === 3) return { ok: false, summary: 'Blocked by policy.' }
   try {
     return await tool.run(args as never, ctx)
   } catch (e) {

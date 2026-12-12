@@ -134,21 +134,16 @@ export function Wizard({ status, onComplete, onOpenSettings }: Props) {
       title: 'Where should your data live?',
       sub: `On-device model: ${status.nano === 'ready' ? 'available' : status.nano}. Cloud model: ${status.cloud === 'ready' ? 'key set' : 'no key'}.`,
       body: (
-        <>
-          <Radio
-            name="privacy"
-            value={a.privacy}
-            onChange={(v) => set('privacy', v)}
-            options={[
-              { v: 'local-first', label: 'Local first', hint: 'Never send my context to the cloud. Use the on-device model only.' },
-              { v: 'balanced', label: 'Balanced', hint: 'Local when possible, cloud for heavy reasoning with minimal context.' },
-              { v: 'cloud-ok', label: 'Cloud is fine', hint: 'Use the best model for the job.' },
-            ]}
-          />
-          <button type="button" className="link" onClick={onOpenSettings}>
-            Configure models…
-          </button>
-        </>
+        <Radio
+          name="privacy"
+          value={a.privacy}
+          onChange={(v) => set('privacy', v)}
+          options={[
+            { v: 'local-first', label: 'Local first', hint: 'Never send my context to the cloud. Use the on-device model only.' },
+            { v: 'balanced', label: 'Balanced', hint: 'Local when possible, cloud for heavy reasoning with minimal context.' },
+            { v: 'cloud-ok', label: 'Cloud is fine', hint: 'Use the best model for the job.' },
+          ]}
+        />
       ),
     },
     {
@@ -191,6 +186,12 @@ export function Wizard({ status, onComplete, onOpenSettings }: Props) {
             </button>
           )}
         </div>
+        <p className="wizard-models">
+          Gemini cloud: {status.cloud === 'ready' ? 'key saved' : 'no key'} ·{' '}
+          <button type="button" className="link" onClick={onOpenSettings}>
+            Configure models…
+          </button>
+        </p>
       </div>
       <aside className="personas">
         <h2>Try a persona</h2>

@@ -4,7 +4,7 @@ import type { ProviderId } from './provider'
 
 export interface AuditEntry {
   at: number
-  kind: 'generate-uxp' | 'generate-ui' | 'delta' | 'reset' | 'confirm' | 'tool' | 'reply' | 'blocked'
+  kind: 'generate-uxp' | 'generate-ui' | 'delta' | 'reset' | 'confirm' | 'tool' | 'reply' | 'blocked' | 'fallback'
   provider?: ProviderId
   ms?: number
   summary: string

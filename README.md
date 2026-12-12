@@ -1,6 +1,6 @@
 # Agent OS — Phase 0/1 prototype
 
-Proves the core loop from the feasibility analysis (`../agent-os-feasibility.md` §6, §9):
+Proves the core loop from the feasibility analysis (`docs/feasibility.md` §6, §9):
 
 ```
 setup interview → UXP (profile) → model structured output → UI schema → deterministic renderer
@@ -12,6 +12,8 @@ The agent **never emits code**. It emits an instance of `src/schema/ui.ts`; the 
 
 ## Run
 
+Requires Node.js 20.19+ or 22.12+.
+
 ```sh
 npm install
 npm run dev        # http://localhost:5173
@@ -19,7 +21,7 @@ npm run dev        # http://localhost:5173
 
 Works with **no API key** via a deterministic fallback. To use real models:
 
-- **Gemini cloud** — paste a key in *Models* (stored in localStorage) or set `VITE_GEMINI_API_KEY` in `.env`.
+- **Gemini cloud** — paste a test key under *Configure models…* on the setup screen, or *Models* in the agent panel (stored in browser localStorage). It is accessible to scripts and extensions; use only on a trusted device, never use a production key, and clear it in Models when finished. `VITE_GEMINI_API_KEY` is not used: Vite embeds such values in publicly downloadable builds. If a cloud call fails, the app falls back and records the reason in the agent panel's *Activity* tab.
 - **Gemini Nano on-device** — open in Chrome 138+ with built-in AI (default on Chromebook Plus). Detected automatically.
 
 Routing (`src/agent/provider.ts`): generation prefers cloud → Nano → heuristic; deltas prefer Nano → cloud → heuristic; `privacy = local-first` never calls the cloud.
@@ -55,12 +57,12 @@ Every message now goes `planner → policy → tool`. The planner (cloud, Nano o
 
 | Tier | Meaning | v0 tools | Policy |
 |---|---|---|---|
-| 0 | Reversible, in-shell | `adjust_shell`, `notify`, `start_focus`, `remember` | always allowed (UI changes still honour `confirmLevel = high`) |
-| 1 | Leaves the shell, no side effects | `open_app`, `pick_file` | allowed; Yes/No when `confirmLevel = high` |
+| 0 | Reversible, in-shell | `adjust_shell`, `start_focus` | always allowed (UI changes still honour `confirmLevel = high`) |
+| 1 | Read, open, or local preference | `open_app`, `pick_file`, `notify`, `remember` | allowed; Yes/No when `confirmLevel = high` |
 | 2 | External side effects | `send_email` | always Yes/No |
 | 3 | Destructive / system-wide | `factory_reset` | always blocked, shown with a badge |
 
-Outcomes are written to the Activity log (`tool`, `reply`, `blocked`) and are undoable where the tool is a shell change.
+Outcomes are written to the Activity log (`tool`, `reply`, `blocked`, plus `fallback` when a model provider fails) and are undoable where the tool is a shell change.
 
 Try: *Open Gmail*, *Remind me to stretch in 1 minute*, *Start a 25 minute focus block*, *Remember that I hate popups*, *email bob@example.com about lunch*, *Factory reset*.
 
@@ -75,6 +77,6 @@ The app ships as an installable PWA (`vite-plugin-pwa`, fullscreen display, offl
 1. `npm run build` and host `dist/` over HTTPS.
 2. Enroll a ChromeOS Flex / Chromebook device in Google Admin.
 3. Admin console → *Devices → Chrome → Apps & extensions → Kiosks* → add by URL → set as auto-launch.
-4. Set `VITE_GEMINI_API_KEY` at build time, or paste a key in *Models* on first boot.
+4. For testing on a trusted device only, paste a test key in *Models* on first boot. Do not put keys in a hosted build. A production deployment needs a properly authenticated backend.
 
 On a Chromebook Plus with Chrome 138+, the Prompt API is detected and deltas/plans run on Gemini Nano with no network.

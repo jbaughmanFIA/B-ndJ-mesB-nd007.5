@@ -30,7 +30,7 @@ const CLOUD_MODEL = (import.meta.env.VITE_GEMINI_MODEL as string | undefined) ||
 const KEY_STORAGE = 'agentos.geminiKey'
 
 export function getApiKey(): string {
-  return localStorage.getItem(KEY_STORAGE) || (import.meta.env.VITE_GEMINI_API_KEY as string | undefined) || ''
+  return localStorage.getItem(KEY_STORAGE) || ''
 }
 export function setApiKey(key: string) {
   if (key) localStorage.setItem(KEY_STORAGE, key)
